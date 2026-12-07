@@ -41,6 +41,22 @@ table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{border-bottom:1px solid var(--line);padding:6px;text-align:left}
 th{font-size:12px;color:var(--mut);font-weight:600}
 .e-bad{color:var(--bad);font-weight:600}.e-soon{color:var(--warn);font-weight:600}
+tbody tr{cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+tbody tr.sel td{background:#ffe55c;color:#1a1a1a}
+tbody tr.sel td.e-bad{color:#b3261e}tbody tr.sel td.e-soon{color:#8a4b00}
+#ov{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:30;align-items:flex-end;justify-content:center}
+#mbox{background:var(--card);width:100%;max-width:560px;border-radius:14px 14px 0 0;padding:14px;border:1px solid var(--line)}
+#mt{font-weight:600;margin-bottom:6px;word-break:break-all}
+#mbox button{font:inherit;font-size:15px;padding:11px;border-radius:8px;width:100%;margin-top:8px;border:1px solid var(--acc);background:transparent;color:var(--acc)}
+#mbox #mdel{background:var(--bad);border-color:var(--bad);color:#fff}
+#toast{display:none;position:fixed;inset-inline:12px;bottom:14px;max-width:536px;margin-inline:auto;z-index:25;background:#222;color:#fff;border-radius:8px;padding:10px 12px;font-size:14px;align-items:center;justify-content:space-between;gap:10px}
+#toast button{font:inherit;font-size:14px;background:none;border:0;color:#ffe55c;font-weight:600;padding:2px 6px}
+#dcard{padding:8px 12px;font-size:13px}
+#dcard summary{cursor:pointer;font-weight:600}
+#dcard table{font-size:12px;margin-top:6px}
+#dcard th,#dcard td{padding:4px;white-space:nowrap}
+#dcard td button{font:inherit;font-size:12px;padding:3px 8px;border-radius:6px;border:1px solid var(--acc);background:transparent;color:var(--acc)}
+.dtw{overflow-x:auto;max-height:260px;overflow-y:auto}
 .leg{font-size:11px;color:var(--mut);margin-top:6px}
 button.sec{font:inherit;font-size:13px;padding:7px 10px;border-radius:8px;border:1px solid var(--acc);background:transparent;color:var(--acc);width:100%;margin-top:8px}
 </style>
@@ -73,9 +89,20 @@ button.sec{font:inherit;font-size:13px;padding:7px 10px;border-radius:8px;border
     <div><small>Lots</small><span id="rn"></span></div>
   </div>
   <table id="tbl"><thead><tr><th>Numéro de lot</th><th>Péremption</th></tr></thead><tbody></tbody></table>
-  <div class="leg">Rouge : périmé · Orange : moins de 90 jours</div>
+  <div class="leg">Rouge : périmé · Orange : moins de 90 jours · Appui long sur un lot pour le supprimer</div>
 </div>
 
+<div class="card" id="dcard">
+  <details>
+    <summary id="dsum">Lots supprimés (0)</summary>
+    <div class="dtw"><table id="dtbl"><thead><tr><th>Lot</th><th>Article</th><th>Péremption</th><th>Supprimé le</th><th></th></tr></thead><tbody></tbody></table></div>
+    <button class="sec" id="dexp">Exporter la liste (CSV)</button>
+    <button class="sec" id="dclr">Vider la liste</button>
+  </details>
+</div>
+
+<div id="ov"><div id="mbox"><div id="mt"></div><button id="mdel">Supprimer ce lot (absent du stock)</button><button id="mcan">Annuler</button></div></div>
+<div id="toast"><span id="tmsg"></span><button id="undo">Annuler</button></div>
 <script>
 var ITEMS=[], $=function(i){return document.getElementById(i)};
 function ld(k){try{return JSON.parse(localStorage.getItem(k)||"null")}catch(e){return null}}
@@ -130,7 +157,59 @@ function cls(exp){
   var d=new Date(exp+"T00:00:00"),t=new Date();t.setHours(0,0,0,0);
   var diff=(d-t)/86400000;
   return diff<0?"e-bad":(diff<=90?"e-soon":"")}
-function pick(it){
+var last=null,curIt=null,tt,lastTouch=0,DEL=ld("deleted")||[];
+function renderDel(){
+  var tb=$("dtbl").tBodies[0];tb.innerHTML="";
+  DEL.slice().reverse().forEach(function(d){var tr=tb.insertRow();[d.lot,d.name,d.exp,d.t].forEach(function(v){tr.insertCell().textContent=v});
+    var b=document.createElement("button");b.textContent="Restaurer";b.onclick=function(){restoreLot(d)};tr.insertCell().appendChild(b)});
+  $("dsum").textContent="Lots supprimés ("+DEL.length+")"}
+$("dexp").onclick=function(){
+  if(!DEL.length)return;
+  var s="\uFEFFCode,Désignation,Numéro de lot,Date de péremption,Unité,Supprimé le\n";
+  DEL.forEach(function(d){s+=[d.code,d.name,d.lot,d.exp,d.unit,d.t].map(function(v){return '"'+String(v||"").replace(/"/g,'""')+'"'}).join(",")+"\n"});
+  var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([s],{type:"text/csv;charset=utf-8"}));
+  a.download="lots_supprimes.csv";document.body.appendChild(a);a.click();a.remove()};
+$("dclr").onclick=function(){if(DEL.length&&confirm("Vider la liste des lots supprimés ? Pensez à l'exporter avant.")){DEL=[];sv("deleted",DEL);renderDel()}};
+renderDel();
+function restoreLot(d){
+  var it=null;ITEMS.forEach(function(x){if(x.code===d.code)it=x});
+  if(!it){it={code:d.code,name:d.name,unit:d.unit||"",lots:[]};it.n=norm(it.name);it.c=norm(it.code);ITEMS.push(it)}
+  if(!it.lots.some(function(l){return l.lot===d.lot&&l.exp===d.exp}))it.lots.push({lot:d.lot,exp:d.exp});
+  var k=DEL.indexOf(d);if(k>-1)DEL.splice(k,1);
+  sv("items",ITEMS);sv("deleted",DEL);renderDel();show();
+  if(curIt===it)pick(it);
+  $("undo").style.display="none";$("tmsg").textContent="Lot restauré : "+d.lot+" ("+d.name+")";$("toast").style.display="flex";
+  clearTimeout(tt);tt=setTimeout(function(){$("toast").style.display="none"},4000)}
+function selectRow(tr){var o=$("tbl").querySelector("tr.sel");if(o)o.classList.remove("sel");tr.classList.add("sel")}
+function closeMenu(){$("ov").style.display="none"}
+function openMenu(it,l){
+  $("mt").textContent="Lot : "+l.lot+(l.exp!=="-"?" · "+l.exp:"");
+  $("mdel").onclick=function(){closeMenu();delLot(it,l)};
+  $("ov").style.display="flex"}
+function delLot(it,l){
+  var i=it.lots.indexOf(l);if(i<0)return;
+  it.lots.splice(i,1);sv("items",ITEMS);var d={code:it.code,name:it.name,unit:it.unit,lot:l.lot,exp:l.exp,t:new Date().toLocaleString("fr-FR")};
+  DEL.push(d);sv("deleted",DEL);renderDel();
+  last={it:it,l:l,i:i,d:d};pick(it);
+  $("undo").style.display="";$("tmsg").textContent="Lot supprimé : "+l.lot;$("toast").style.display="flex";
+  clearTimeout(tt);tt=setTimeout(function(){$("toast").style.display="none"},6000)}
+function bindRow(tr,it,l){
+  var timer,fired=false,sx=0,sy=0;
+  function cancel(){clearTimeout(timer)}
+  function start(e){fired=false;var p=e.touches?e.touches[0]:e;sx=p.clientX;sy=p.clientY;cancel();
+    timer=setTimeout(function(){fired=true;if(navigator.vibrate)navigator.vibrate(30);openMenu(it,l)},550)}
+  tr.addEventListener("touchstart",function(e){lastTouch=Date.now();start(e)},{passive:true});
+  tr.addEventListener("touchend",cancel);tr.addEventListener("touchcancel",cancel);
+  tr.addEventListener("touchmove",function(e){var p=e.touches[0];if(Math.abs(p.clientX-sx)>8||Math.abs(p.clientY-sy)>8)cancel()},{passive:true});
+  tr.addEventListener("mousedown",function(e){if(Date.now()-lastTouch<800)return;start(e)});
+  tr.addEventListener("mouseup",cancel);tr.addEventListener("mouseleave",cancel);
+  tr.addEventListener("contextmenu",function(e){e.preventDefault();if(!fired){fired=true;cancel();openMenu(it,l)}});
+  tr.addEventListener("click",function(){if(fired){fired=false;return}selectRow(tr)})}
+$("mcan").onclick=closeMenu;
+$("ov").addEventListener("click",function(e){if(e.target===$("ov"))closeMenu()});
+$("undo").onclick=function(){
+  if(!last)return;last.it.lots.splice(last.i,0,last.l);sv("items",ITEMS);var k=DEL.indexOf(last.d);if(k>-1){DEL.splice(k,1);sv("deleted",DEL);renderDel()}pick(last.it);last=null;$("toast").style.display="none"};
+function pick(it){curIt=it;
   $("q").value=it.name;hideSug();
   $("rname").textContent=it.name;$("rcode").textContent=it.code;$("runit").textContent=it.unit||"-";$("rn").textContent=it.lots.length;
   var tb=$("tbl").tBodies[0];tb.innerHTML="";
@@ -138,7 +217,7 @@ function pick(it){
     if(x.exp===y.exp)return x.lot<y.lot?-1:1;
     if(x.exp==="-")return 1;if(y.exp==="-")return -1;return x.exp<y.exp?-1:1}).forEach(function(l){
     var tr=tb.insertRow();tr.insertCell().textContent=l.lot;
-    var c=tr.insertCell();c.textContent=l.exp;c.className=cls(l.exp)});
+    var c=tr.insertCell();c.textContent=l.exp;c.className=cls(l.exp);bindRow(tr,it,l)});
   $("res").style.display="block"}
 $("q").addEventListener("input",function(){$("res").style.display="none";sugg()});
 $("q").addEventListener("focus",function(){if($("q").value.length>=2&&$("res").style.display!=="block")sugg()});
