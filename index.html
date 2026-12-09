@@ -20,6 +20,8 @@ h1{font-size:20px;margin:6px 0 2px}
 #setup{padding:8px 12px;font-size:13px}
 #setup input[type=file]{font-size:13px;width:100%;margin-top:4px}
 #count{font-size:12px;margin-top:2px}
+#setup input[type=text]{width:100%;font-size:13px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);margin-top:4px}
+#setup .row{display:flex;gap:8px}#setup .row button{flex:1}
 #setup details{font-size:12px;color:var(--mut);margin-top:4px}
 #setup summary{cursor:pointer}
 label{display:block;font-size:12px;color:var(--mut);margin:7px 0 3px}
@@ -75,6 +77,12 @@ button.sec{font:inherit;font-size:13px;padding:7px 10px;border-radius:8px;border
   <input type="file" id="file" accept=".csv,.txt">
   <div id="count"></div>
   <details><summary>Aide</summary>Sélectionnez le fichier CSV (UTF-8) avec les colonnes dans cet ordre : code article, désignation, numéro de lot, date de péremption, unité. À faire une seule fois.</details>
+  <details><summary>Synchronisation Google Sheets</summary>
+    <input type="text" id="apiurl" placeholder="URL du script (https://script.google.com/...)">
+    <input type="text" id="apikey" placeholder="Clé secrète">
+    <div class="row"><button class="sec" id="cfgsave">Enregistrer</button><button class="sec" id="syncnow">Synchroniser</button></div>
+  </details>
+  <div id="syncst" style="font-size:12px;margin-top:4px;color:var(--mut)"></div>
 </div>
 
 <div class="card">
@@ -258,9 +266,33 @@ $("q").addEventListener("focus",function(){if($("q").value.length>=2&&$("res").s
 document.addEventListener("click",function(e){if(!e.target.closest(".wrap"))hideSug()});
 $("file").addEventListener("change",function(e){
   var f=e.target.files[0];if(!f)return;var fr=new FileReader();
-  fr.onload=function(){ITEMS=build(parseCSV(fr.result));applyAdd();prep();sv("items",ITEMS);show();$("res").style.display="none"};
+  fr.onload=function(){ITEMS=build(parseCSV(fr.result));applyAdd();applyDel();prep();sv("items",ITEMS);show();$("res").style.display="none"};
   fr.readAsText(f,"UTF-8")});
-ITEMS=ld("items")||[];prep();show();
+var CFG=ld("cfg")||{url:"",key:""},syncing=false,lastSync=ld("lastsync")||"";
+function applyDel(){
+  DEL.forEach(function(d){ITEMS.forEach(function(it){
+    if(it.code===d.code)it.lots=it.lots.filter(function(l){return !(l.lot===d.lot&&l.exp===d.exp)})})})}
+function stat(){
+  $("syncst").textContent=CFG.url?((navigator.onLine?"En ligne":"Hors ligne")+(lastSync?" · dernière mise à jour : "+lastSync:"")):"Google Sheets non configuré"}
+function pull(){
+  return fetch(CFG.url+"?key="+encodeURIComponent(CFG.key)).then(function(r){return r.json()}).then(function(j){
+    if(!j.rows)throw new Error("bad");
+    var code=curIt?curIt.code:null;
+    ITEMS=build(j.rows);applyAdd();applyDel();prep();sv("items",ITEMS);show();
+    lastSync=new Date().toLocaleString("fr-FR");sv("lastsync",lastSync);
+    var it=null;ITEMS.forEach(function(x){if(x.code===code)it=x});
+    if(it&&$("res").style.display==="block")pick(it);else{curIt=null;$("res").style.display="none"}})}
+function syncAll(){
+  if(!CFG.url||!navigator.onLine||syncing){stat();return}
+  syncing=true;$("syncst").textContent="Synchronisation…";
+  pull().then(function(){syncing=false;stat()},function(){syncing=false;stat();$("syncst").textContent+=" · échec de synchronisation"})}
+$("apiurl").value=CFG.url;$("apikey").value=CFG.key;
+$("cfgsave").onclick=function(){CFG={url:$("apiurl").value.trim(),key:$("apikey").value.trim()};sv("cfg",CFG);syncAll()};
+$("syncnow").onclick=syncAll;
+window.addEventListener("online",syncAll);window.addEventListener("offline",stat);
+var lastTry=0;
+document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible"&&Date.now()-lastTry>60000){lastTry=Date.now();syncAll()}});
+ITEMS=ld("items")||[];prep();show();stat();setTimeout(syncAll,600);
 if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){})})}
 </script>
 </body>
